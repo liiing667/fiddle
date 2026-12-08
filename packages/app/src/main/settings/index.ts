@@ -19,6 +19,7 @@ import {
   type SettingKey,
   type Settings,
   type SparseSettings,
+  type ThemeSummary,
   type ThemeData,
 } from '../../shared/settings';
 import type { AppState } from '../../shared/stores';
@@ -30,13 +31,15 @@ import {
   type JsonStore,
 } from '../persistence/json-store';
 import type { StateHub } from '../state-hub';
-import { loadThemes, summarize, themeSource } from '../themes/themes';
+import { loadThemeSummaries, readTheme, themeSource } from '../themes/themes';
 
 export interface SettingsContext {
   store: JsonStore<SparseSettings>;
   themesDir: string;
-  /** Custom themes with their data, as last scanned. */
-  themes: ThemeData[];
+  /** Custom theme summaries for the picker, as last scanned. Full data is read on demand. */
+  themes: ThemeSummary[];
+  /** Reads one complete theme file, including its rules. */
+  getTheme(id: string): Promise<ThemeData | null>;
   /** Rescans the themes folder and returns the App rev. */
   refreshThemes(): Promise<number>;
   /** These validate, apply to the App store, keep settings.json sparse and return the App rev. */
@@ -50,7 +53,12 @@ export interface SettingsContext {
 
 type SettingsAppFields = Pick<
   AppState,
-  'settings' | 'themes' | 'screenReaderActive' | 'storageNotices' | 'highContrast'
+  | 'settings'
+  | 'themes'
+  | 'themesRev'
+  | 'screenReaderActive'
+  | 'storageNotices'
+  | 'highContrast'
 >;
 
 export function loadSettings(userData = app.getPath('userData')): {
@@ -69,6 +77,7 @@ export function loadSettings(userData = app.getPath('userData')): {
     initialApp: {
       settings,
       themes: [],
+      themesRev: 0,
       screenReaderActive: resolveScreenReader(
         settings.screenReader,
         app.isAccessibilitySupportEnabled(),
@@ -101,13 +110,18 @@ export async function startSettings(
   userData = app.getPath('userData'),
 ): Promise<SettingsContext> {
   const themesDir = path.join(userData, 'themes');
+  let themeCatalogRev = 0;
   const ctx: SettingsContext = {
     store,
     themesDir,
     themes: [],
     async refreshThemes() {
-      ctx.themes = await loadThemes(themesDir, hub.app.locale);
-      return hub.updateApp({ themes: ctx.themes.map(summarize) });
+      const rev = ++themeCatalogRev;
+      ctx.themes = await loadThemeSummaries(themesDir, hub.app.locale);
+      return hub.updateApp({ themes: ctx.themes, themesRev: rev });
+    },
+    getTheme(id) {
+      return readTheme(themesDir, id);
     },
     set(name, value) {
       const key = knownKey(name);
@@ -145,6 +159,31 @@ export async function startSettings(
       ],
     }),
   );
+  store.onWriteResult((error) => {
+    if (!error) {
+      if (hub.app.storageNotices.some((notice) => notice.kind === 'save-failed')) {
+        hub.updateApp({
+          storageNotices: hub.app.storageNotices.filter(
+            (notice) => notice.kind !== 'save-failed',
+          ),
+        });
+      }
+      return;
+    }
+    log.error('settings.json write failed; keeping the requested value in memory', error);
+    const notice = {
+      id: randomUUID(),
+      kind: 'save-failed' as const,
+      file: path.basename(store.file),
+    };
+    hub.updateApp({
+      // Replace the previous save warning: the Retry action rewrites the whole current store.
+      storageNotices: [
+        ...hub.app.storageNotices.filter((item) => item.kind !== 'save-failed'),
+        notice,
+      ],
+    });
+  });
   await ctx.refreshThemes();
 
   let appliedLocale = hub.app.settings.locale;

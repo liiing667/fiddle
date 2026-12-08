@@ -36,6 +36,11 @@ export const appStateSchema = z.object({
   settings: settingsSchema,
   /** Custom themes in `<userData>/themes/`. The data is fetched with `Settings.GetTheme`. */
   themes: z.array(themeSummarySchema),
+  /**
+   * Bumped after every themes-folder rescan, even when summaries (name/id/dark) are unchanged.
+   * Optional for test fixtures; the renderer treats a missing value as 0.
+   */
+  themesRev: z.number().int().nonnegative().optional(),
   /** Whether Monaco should use `accessibilitySupport: 'on'`, resolved from the setting and the OS. */
   screenReaderActive: z.boolean(),
   /** Corrupt or too-new data files; shown as toasts until dismissed. */

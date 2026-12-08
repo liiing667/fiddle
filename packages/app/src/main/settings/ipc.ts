@@ -8,6 +8,7 @@ import { isRecord } from '../../fiddle/package-json';
 import { implement, Settings } from '../../ipc/main';
 import { ErrorCode, FiddleError } from '../../shared/errors';
 import {
+  BUILTIN_THEME,
   changedExecutionSettings,
   fromSparse,
   sanitizeSettings,
@@ -98,6 +99,9 @@ async function addTheme(
   const file = await writeTheme(settings.themesDir, id, theme);
   await settings.refreshThemes();
   const rev = settings.set('theme', id);
+  // The write listener reports a failed settings save; wait for the attempt so the IPC
+  // response follows the durable result instead of an unresolved background write.
+  await settings.store.save().catch(() => undefined);
   if (reveal) shell.showItemInFolder(file);
   return rev;
 }
@@ -109,8 +113,16 @@ export function bindSettingsIpc({
 }: IpcContext): void {
   const { store } = settings;
   implement(Settings, contents, {
-    SetSetting: (key, value) => settings.set(key, value),
-    ResetSetting: (key) => settings.reset(key),
+    SetSetting: async (key, value) => {
+      const rev = settings.set(key, value);
+      await settings.store.save().catch(() => undefined);
+      return rev;
+    },
+    ResetSetting: async (key) => {
+      const rev = settings.reset(key);
+      await settings.store.save().catch(() => undefined);
+      return rev;
+    },
 
     OpenSettingsFile: async () => {
       await store.flush();
@@ -147,7 +159,9 @@ export function bindSettingsIpc({
         !(await confirmExecutionSettings(windowId, changed, next))
       )
         return null;
-      return settings.replace(next);
+      const rev = settings.replace(next);
+      await settings.store.save().catch(() => undefined);
+      return rev;
     },
 
     ExportSettings: async () => {
@@ -162,7 +176,7 @@ export function bindSettingsIpc({
 
     DismissStorageNotice: (id) => settings.dismissStorageNotice(id),
 
-    GetTheme: (id) => settings.themes.find((theme) => theme.id === id) ?? null,
+    GetTheme: (id) => settings.getTheme(id),
     RefreshThemes: () => settings.refreshThemes(),
 
     ImportTheme: async () => {
@@ -183,9 +197,10 @@ export function bindSettingsIpc({
     },
 
     CreateTheme: async (builtin) => {
-      const current = settings.themes.find(
-        (theme) => theme.id === hub.app.settings.theme,
-      );
+      const current =
+        hub.app.settings.theme === BUILTIN_THEME
+          ? undefined
+          : await settings.getTheme(hub.app.settings.theme);
       let base: ThemeFile;
       if (current) {
         base = {

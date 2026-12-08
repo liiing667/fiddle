@@ -3,16 +3,28 @@ import { render } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  notices: [] as { id: string; kind: 'corrupt' | 'newer-version'; file: string }[],
+  notices: [] as {
+    id: string;
+    kind: 'corrupt' | 'newer-version' | 'save-failed';
+    file: string;
+    settingKey?: 'theme';
+  }[],
   showToast: vi.fn(),
   DismissStorageNotice: vi.fn((_id: string) => Promise.resolve()),
+  SetSetting: vi.fn((_key: string, _value: unknown) => Promise.resolve(1)),
 }));
 
 vi.mock('../../../ipc/renderer', () => ({
-  settingsApi: { DismissStorageNotice: mocks.DismissStorageNotice },
+  settingsApi: {
+    DismissStorageNotice: mocks.DismissStorageNotice,
+    SetSetting: mocks.SetSetting,
+  },
 }));
 vi.mock('../../state', () => ({
-  useAppState: () => ({ storageNotices: mocks.notices }),
+  useAppState: () => ({
+    storageNotices: mocks.notices,
+    settings: { theme: 'nord' },
+  }),
 }));
 vi.mock('../../../ui', () => ({ showToast: mocks.showToast }));
 vi.mock('react-i18next', () => ({
@@ -50,5 +62,23 @@ describe('StorageNotices', () => {
     const toast = mocks.showToast.mock.calls[2]![0] as { onAction: () => void };
     toast.onAction();
     expect(mocks.DismissStorageNotice).toHaveBeenCalledWith('n3');
+  });
+
+  it('offers Retry for a failed settings write and resends the current value', async () => {
+    mocks.notices = [
+      { id: 'save-1', kind: 'save-failed', file: 'settings.json', settingKey: 'theme' },
+    ];
+    render(<StorageNotices />);
+    const toast = mocks.showToast.mock.calls.at(-1)![0] as {
+      tone: string;
+      actionLabel: string;
+      onAction: () => void;
+    };
+    expect(toast).toMatchObject({ tone: 'error', actionLabel: 'notice.retry' });
+
+    toast.onAction();
+    await vi.waitFor(() =>
+      expect(mocks.SetSetting).toHaveBeenCalledWith('theme', 'nord'),
+    );
   });
 });

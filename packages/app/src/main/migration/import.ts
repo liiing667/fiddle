@@ -28,7 +28,7 @@ import {
 import { log } from '../log';
 import { readJsonObjectSync } from '../persistence/json-store';
 import type { StoredBuild } from '../versions/service';
-import { themeFromMonaco, themeId, writeTheme } from '../themes/themes';
+import { legacyThemeId, themeFromMonaco, writeTheme } from '../themes/themes';
 import {
   mapOldSettings,
   oldThemeKey,
@@ -95,7 +95,13 @@ async function createJsonFile(file: string, data: unknown): Promise<boolean> {
   return true;
 }
 
-/** Old themes → `<userData>/themes/<id>.json`. Returns old file name (no `.json`) → new ID. */
+/**
+ * Old themes → `<userData>/themes/<id>.json`. Returns old file name (no `.json`) → new ID.
+ *
+ * File names that differ only in characters `themeId` normalizes away (spaces versus
+ * hyphens, for example) must remain separate themes. The collision resolver adds a
+ * suffix instead of letting the second `writeTheme` hit `EEXIST` and disappear.
+ */
 async function importThemes(
   oldDir: string,
   newDir: string,
@@ -106,6 +112,14 @@ async function importThemes(
     names = await fsp.readdir(oldDir);
   } catch {
     return ids;
+  }
+  const taken = new Set<string>([BUILTIN_THEME]);
+  try {
+    for (const existing of await fsp.readdir(newDir)) {
+      if (existing.endsWith('.json')) taken.add(oldThemeKey(existing).toLowerCase());
+    }
+  } catch {
+    // The destination is created by the first write.
   }
   for (const name of names.sort()) {
     if (!name.toLowerCase().endsWith('.json')) continue;
@@ -121,13 +135,20 @@ async function importThemes(
       // Keeps only the Monaco editor data; `common` UI tokens come from Lucent.
       const theme = themeFromMonaco(title, data.editor);
       if (typeof data.isDark === 'boolean') theme.isDark = data.isDark;
-      // The ID comes from the old file name, so a second run finds the same file.
-      const id = themeId(key, new Set([BUILTIN_THEME]));
+      // Preserve spaces as underscores so space/hyphen variants stay separate; true collisions get suffixes.
+      const id = legacyThemeId(key, taken);
       try {
         await writeTheme(newDir, id, theme);
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== 'EEXIST') throw error;
+        // An interrupted earlier import may already have written this exact ID. Keep the
+        // mapping to that complete file rather than losing the old selection.
+        taken.add(id.toLowerCase());
+        ids.set(key, id);
+        continue;
       }
+      taken.add(id.toLowerCase());
       ids.set(key, id);
     } catch (error) {
       log.warn('import: skipping an old theme', name, error);

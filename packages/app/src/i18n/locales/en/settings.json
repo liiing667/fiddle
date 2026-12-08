@@ -597,6 +597,20 @@
     "message": "Changes won't be saved to it until you update Electron Fiddle.",
     "description": "Toast text when a data file is from a newer app version."
   },
+  "notice.saveFailed.title": {
+    "message": "{{file}} could not be saved",
+    "description": "Error toast title when settings.json cannot be written. {{file}} is the file name.",
+    "maxLength": 60
+  },
+  "notice.saveFailed.description": {
+    "message": "Your change is shown in the app, but it is not on disk yet. Free the file or disk space, then retry.",
+    "description": "Toast text for an unsaved settings change caused by a busy or unwritable settings file."
+  },
+  "notice.retry": {
+    "message": "Retry",
+    "description": "Toast action that writes the current settings again after the file becomes available.",
+    "maxLength": 16
+  },
   "notice.dismiss": {
     "message": "Dismiss",
     "description": "Toast action that dismisses a data file notice.",

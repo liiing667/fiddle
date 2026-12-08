@@ -40,19 +40,8 @@ export function parseTheme(id: string, text: string): ThemeData | undefined {
 
 /** Every valid theme in `dir`, sorted by name in the UI `locale`. */
 export async function loadThemes(dir: string, locale?: string): Promise<ThemeData[]> {
-  let names: string[];
-  try {
-    names = await fsp.readdir(dir);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
-      log.error('failed to list themes', error);
-    return [];
-  }
   const themes: ThemeData[] = [];
-  for (const name of names) {
-    if (!name.endsWith('.json')) continue;
-    const id = name.slice(0, -'.json'.length);
-    if (isBuiltinTheme(id) || !themeIdSchema.safeParse(id).success) continue;
+  for (const { name, id } of await listThemeFiles(dir)) {
     try {
       const theme = parseTheme(id, await fsp.readFile(path.join(dir, name), 'utf8'));
       if (theme) themes.push(theme);
@@ -61,6 +50,63 @@ export async function loadThemes(dir: string, locale?: string): Promise<ThemeDat
     }
   }
   return themes.sort((a, b) => a.name.localeCompare(b.name, locale));
+}
+
+/** Only the catalog metadata needed by the settings picker. Full theme data is read on demand. */
+export async function loadThemeSummaries(
+  dir: string,
+  locale?: string,
+): Promise<ThemeSummary[]> {
+  const summaries: ThemeSummary[] = [];
+  for (const { name, id } of await listThemeFiles(dir)) {
+    try {
+      const theme = parseTheme(id, await fsp.readFile(path.join(dir, name), 'utf8'));
+      if (theme) summaries.push(summarize(theme));
+    } catch (error) {
+      log.warn('failed to read theme summary', name, error);
+    }
+  }
+  return summaries.sort((a, b) => a.name.localeCompare(b.name, locale));
+}
+
+/** Reads one theme by its validated file ID. Returns null when it is missing or invalid. */
+export async function readTheme(dir: string, id: string): Promise<ThemeData | null> {
+  if (isBuiltinTheme(id) || !themeIdSchema.safeParse(id).success) return null;
+  const file = path.resolve(dir, `${id}.json`);
+  const root = path.resolve(dir);
+  if (path.relative(root, file).startsWith('..')) return null;
+  let text: string;
+  try {
+    text = await fsp.readFile(file, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+  return parseTheme(id, text) ?? null;
+}
+
+interface ThemeFileEntry {
+  name: string;
+  id: string;
+}
+
+async function listThemeFiles(dir: string): Promise<ThemeFileEntry[]> {
+  let names: string[];
+  try {
+    names = await fsp.readdir(dir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+      log.error('failed to list themes', error);
+    return [];
+  }
+  const entries: ThemeFileEntry[] = [];
+  for (const name of names) {
+    if (!name.endsWith('.json')) continue;
+    const id = name.slice(0, -'.json'.length);
+    if (isBuiltinTheme(id) || !themeIdSchema.safeParse(id).success) continue;
+    entries.push({ name, id });
+  }
+  return entries;
 }
 
 export function summarize(theme: ThemeData): ThemeSummary {
@@ -120,6 +166,28 @@ export function themeId(name: string, taken: ReadonlySet<string>): string {
       .replace(/^-+|-+$/g, '')
       .slice(0, 60) || 'theme';
   // `con.json` is a device on Windows.
+  let id =
+    isBuiltinTheme(base) || isWindowsReservedName(`${base}.json`)
+      ? `${base}-custom`
+      : base;
+  for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
+  return id;
+}
+
+/**
+ * IDs for files imported from the old app. Unlike {@link themeId}, whitespace is kept as
+ * `_` so `My Theme.json` and `My-Theme.json` do not normalize to the same ID. Remaining
+ * unsafe characters become `-`; any still-colliding ID gets a numeric suffix.
+ */
+export function legacyThemeId(name: string, taken: ReadonlySet<string>): string {
+  const base =
+    name
+      .toLowerCase()
+      .replace(/\s+/g, '_')
+      .replace(/[^a-z0-9_.-]+/g, '-')
+      .replace(/^[^a-z0-9]+/, '')
+      .slice(0, 60)
+      .replace(/[^a-z0-9]+$/, '') || 'theme';
   let id =
     isBuiltinTheme(base) || isWindowsReservedName(`${base}.json`)
       ? `${base}-custom`

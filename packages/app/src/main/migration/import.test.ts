@@ -178,6 +178,69 @@ describe('importOldApp', () => {
     expect(await snapshot(home)).toEqual(before.home);
   });
 
+  it('migrates space- and hyphen-separated names as separate themes and keeps the original selection', async () => {
+    const oldThemes = path.join(home, '.electron-fiddle', 'themes');
+    await mkdir(oldThemes, { recursive: true });
+    const rules = (prefix: string) =>
+      Array.from({ length: 5_000 }, (_, index) => ({
+        token: `${prefix}-token-${index}`,
+        foreground: index % 2 === 0 ? 'ff0000' : '00ff00',
+      }));
+    const spaceTheme = {
+      name: 'Space Variant',
+      isDark: true,
+      editor: { base: 'vs-dark', inherit: true, rules: rules('space'), colors: {} },
+    };
+    const hyphenTheme = {
+      name: 'Hyphen Variant',
+      isDark: false,
+      editor: { base: 'vs', inherit: true, rules: rules('hyphen'), colors: {} },
+    };
+    const spaceText = JSON.stringify(spaceTheme);
+    const hyphenText = JSON.stringify(hyphenTheme);
+    await writeFile(path.join(oldThemes, 'Space Variant.json'), spaceText);
+    await writeFile(path.join(oldThemes, 'Hyphen-Variant.json'), hyphenText);
+    localStorage = { isUsingSystemTheme: 'false', theme: 'Space Variant' };
+
+    const result = await importOldApp(deps());
+    expect(result.summary.themes).toBe(3);
+
+    const newThemes = path.join(userData, 'themes');
+    const names = await readdir(newThemes);
+    expect(names).toEqual(
+      expect.arrayContaining([
+        'dracula.json',
+        'space_variant.json',
+        'hyphen-variant.json',
+      ]),
+    );
+    expect(new Set(names)).toHaveLength(names.length);
+
+    const settings = await readJson('settings.json');
+    expect(settings.theme).toBe('space_variant');
+
+    const migratedSpace = JSON.parse(
+      await readFile(path.join(newThemes, 'space_variant.json'), 'utf8'),
+    ) as { editor: { rules: unknown[] } };
+    const migratedHyphen = JSON.parse(
+      await readFile(path.join(newThemes, 'hyphen-variant.json'), 'utf8'),
+    ) as { editor: { rules: unknown[] } };
+    expect(migratedSpace.editor.rules).toHaveLength(5_000);
+    expect(migratedHyphen.editor.rules).toHaveLength(5_000);
+    expect(migratedSpace.editor.rules[4999]).toMatchObject({ token: 'space-token-4999' });
+    expect(migratedHyphen.editor.rules[4999]).toMatchObject({
+      token: 'hyphen-token-4999',
+    });
+
+    // The old files are only read; the near-duplicate names and their complete rules remain.
+    expect(await readFile(path.join(oldThemes, 'Space Variant.json'), 'utf8')).toBe(
+      spaceText,
+    );
+    expect(await readFile(path.join(oldThemes, 'Hyphen-Variant.json'), 'utf8')).toBe(
+      hyphenText,
+    );
+  });
+
   it('runs once: a second launch changes nothing', async () => {
     await importOldApp(deps());
     const first = await snapshot(userData);

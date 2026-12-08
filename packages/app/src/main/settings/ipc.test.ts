@@ -51,13 +51,21 @@ const service = {
   set: vi.fn((_key: string, _value: unknown) => 8),
   exportData: () => ({ schemaVersion: SETTINGS_VERSION, editorFontSize: 18 }),
 };
-const store = { file: '', flush: vi.fn(async () => undefined) };
+const store = {
+  file: '',
+  flush: vi.fn(async () => undefined),
+  save: vi.fn(async () => undefined),
+  onWriteResult: vi.fn(() => () => undefined),
+};
 const context = {
   ...service,
   store,
   themes: [] as ThemeData[],
   themesDir: '',
   refreshThemes: vi.fn(async () => 3),
+  getTheme: vi.fn(
+    async (id: string) => context.themes.find((theme) => theme.id === id) ?? null,
+  ),
 };
 
 async function importFile(content: string): Promise<unknown> {

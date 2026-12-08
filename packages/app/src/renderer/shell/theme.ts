@@ -68,6 +68,9 @@ export function useAppearance(): void {
   const appearance = app?.settings.appearance ?? 'system';
   const themeId = app?.settings.theme ?? BUILTIN_THEME;
   const osHighContrast = app?.highContrast ?? false;
+  // A rescan bumps this even when name/isDark summaries are unchanged; an edited rule or
+  // token file must be fetched again when Settings is reopened.
+  const themeCatalogRev = app?.themesRev ?? 0;
 
   const [loaded, setLoaded] = useState<{ id: string; data: ThemeData | null } | null>(
     null,
@@ -84,7 +87,7 @@ export function useAppearance(): void {
     return () => {
       current = false;
     };
-  }, [themeId]);
+  }, [themeId, themeCatalogRev]);
   const custom = loaded?.id === themeId ? loaded.data : null;
 
   useLayoutEffect(() => {

@@ -151,6 +151,45 @@ describe('useAppearance', () => {
     expect(mocks.applyEditorTheme).toHaveBeenLastCalledWith();
   });
 
+  it('refetches the active theme after a rescan revision, so an edited file reaches the UI and editor', async () => {
+    const first: ThemeData = {
+      id: 'night',
+      name: 'Night',
+      isDark: true,
+      common: { accent: '#111111' },
+      editor: {
+        base: 'vs-dark',
+        inherit: true,
+        rules: [{ token: 'keyword', foreground: '111111' }],
+        colors: {},
+      },
+    };
+    const second: ThemeData = {
+      ...first,
+      common: { accent: '#222222' },
+      editor: {
+        ...first.editor,
+        rules: [{ token: 'keyword', foreground: '222222' }],
+      },
+    };
+    mocks.GetTheme.mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+    mocks.app = { ...appWith('night'), themesRev: 1 } as Partial<AppState>;
+    const view = render(<Probe />);
+    await act(async () => {});
+    expect(mocks.GetTheme).toHaveBeenCalledTimes(1);
+    expect(root.style.getPropertyValue('--lu-accent')).toBe('#111111');
+    expect(lastEditorTheme()?.rules?.[0]?.foreground).toBe('111111');
+
+    // Re-entering Settings calls RefreshThemes; the summary content can stay identical while
+    // themesRev advances because the file's rules/tokens changed.
+    mocks.app = { ...appWith('night'), themesRev: 2 } as Partial<AppState>;
+    view.rerender(<Probe />);
+    await act(async () => {});
+    expect(mocks.GetTheme).toHaveBeenCalledTimes(2);
+    expect(root.style.getPropertyValue('--lu-accent')).toBe('#222222');
+    expect(lastEditorTheme()?.rules?.[0]?.foreground).toBe('222222');
+  });
+
   it('draws OS high contrast for Lucent with a high-contrast Monaco base that follows the OS appearance', () => {
     mocks.app = appWith('lucent', 'system', true);
     render(<Probe />);

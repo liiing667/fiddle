@@ -241,9 +241,11 @@ export type ThemeSummary = z.infer<typeof themeSummarySchema>;
 /** A data file that was corrupt or written by a newer app version. */
 export const storageNoticeSchema = z.object({
   id: z.string(),
-  kind: z.enum(['corrupt', 'newer-version']),
+  kind: z.enum(['corrupt', 'newer-version', 'save-failed']),
   /** The file's base name, e.g. `settings.json`. */
   file: z.string(),
+  /** The setting whose change was being saved, when the failure came from a settings write. */
+  settingKey: settingKeySchema.optional(),
 });
 
 /** What `settings.json` holds: only the values that differ from the defaults. */

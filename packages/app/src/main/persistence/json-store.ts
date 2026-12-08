@@ -31,6 +31,10 @@ export interface JsonStore<T> {
   set(next: T | ((prev: T) => T)): void;
   /** Resolves once everything set so far is on disk (or has failed to write). */
   flush(): Promise<void>;
+  /** Waits for the latest write and rejects when its final attempt failed. */
+  save(): Promise<void>;
+  /** Called after each write attempt; `error` is undefined after a successful write. */
+  onWriteResult(listener: (error: unknown) => void): () => void;
   /**
    * Re-reads the file after an outside edit. Returns true if the value
    * changed. Our own writes, unparsable text (an edit in progress) and
@@ -92,6 +96,19 @@ export function createJsonStore<T>(options: JsonStoreOptions<T>): JsonStore<T> {
 
   let writing: Promise<void> | undefined;
   let dirty = false;
+  const writeResultListeners = new Set<(error: unknown) => void>();
+  let lastWriteError: unknown;
+  let hasWriteError = false;
+
+  const emitWriteResult = (error: unknown): void => {
+    for (const listener of writeResultListeners) {
+      try {
+        listener(error);
+      } catch (listenerError) {
+        log.error('json store write listener failed', listenerError);
+      }
+    }
+  };
 
   const drain = async (): Promise<void> => {
     // Let a synchronous burst of `set` calls land first: it becomes one write.
@@ -102,14 +119,28 @@ export function createJsonStore<T>(options: JsonStoreOptions<T>): JsonStore<T> {
       lastText = text;
       try {
         await writeAtomic(file, text, { backup: true });
+        hasWriteError = false;
+        lastWriteError = undefined;
+        emitWriteResult(undefined);
       } catch (error) {
+        hasWriteError = true;
+        lastWriteError = error;
         log.error('failed to write', file, error);
+        emitWriteResult(error);
       }
     }
   };
 
   const schedule = (): void => {
-    if (readOnly) return;
+    if (readOnly) {
+      // A file that cannot be read or is newer than this app is never written over.
+      // Keep the in-memory value (the UI still shows it), but make the failed persistence
+      // visible to callers and listeners instead of silently dropping the write.
+      hasWriteError = true;
+      lastWriteError = new Error(`Json store is read-only: ${file}`);
+      emitWriteResult(lastWriteError);
+      return;
+    }
     dirty = true;
     if (writing) return;
     writingStores.add(store as JsonStore<unknown>);
@@ -132,6 +163,14 @@ export function createJsonStore<T>(options: JsonStoreOptions<T>): JsonStore<T> {
     },
     async flush() {
       while (writing) await writing;
+    },
+    async save() {
+      while (writing) await writing;
+      if (hasWriteError) throw lastWriteError;
+    },
+    onWriteResult(listener) {
+      writeResultListeners.add(listener);
+      return () => writeResultListeners.delete(listener);
     },
     reload() {
       if (writing) return false;

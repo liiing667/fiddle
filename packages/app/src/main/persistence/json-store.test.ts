@@ -326,6 +326,37 @@ describe('writing', () => {
     await store.flush();
     expect(await readJson(nested)).toMatchObject({ count: 4 });
   });
+
+  it('exposes write failures to listeners and save(), then succeeds on a later write', async () => {
+    const store = open();
+    const results: unknown[] = [];
+    const unsubscribe = store.onWriteResult((error) => results.push(error));
+
+    await mkdir(file);
+    store.set((prev) => ({ ...prev, count: 1 }));
+    await expect(store.save()).rejects.toBeInstanceOf(Error);
+    expect(results.at(-1)).toBeInstanceOf(Error);
+
+    await rm(file, { recursive: true, force: true });
+    store.set((prev) => ({ ...prev, count: 2 }));
+    await store.save();
+    expect(results.at(-1)).toBeUndefined();
+    expect(await readJson()).toMatchObject({ count: 2 });
+    unsubscribe();
+  });
+
+  it('reports a read-only store set instead of silently keeping it only in memory', async () => {
+    await mkdir(file);
+    const store = open();
+    expect(store.readOnly).toBe(true);
+    const results: unknown[] = [];
+    store.onWriteResult((error) => results.push(error));
+
+    store.set((prev) => ({ ...prev, count: 1 }));
+    await expect(store.save()).rejects.toThrow(/read-only/i);
+    expect(results).toHaveLength(1);
+    expect(results[0]).toBeInstanceOf(Error);
+  });
 });
 
 describe('readJsonObjectSync', () => {

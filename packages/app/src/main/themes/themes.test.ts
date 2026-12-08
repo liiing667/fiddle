@@ -14,8 +14,11 @@ import {
 } from '../../shared/settings';
 import { log } from '../log';
 import {
+  legacyThemeId,
   loadThemes,
+  loadThemeSummaries,
   parseTheme,
+  readTheme,
   themeFromMonaco,
   themeId,
   themeSource,
@@ -174,6 +177,49 @@ describe('files', () => {
     expect(themeId('Con', new Set())).toBe('con-custom');
     expect(themeId('COM1', new Set())).toBe('com1-custom');
     expect(themeId('Console', new Set())).toBe('console');
+  });
+
+  it('keeps old space- and hyphen-separated file names as distinct migration IDs', () => {
+    const taken = new Set<string>();
+    const spaced = legacyThemeId('My Theme', taken);
+    expect(spaced).toBe('my_theme');
+    taken.add(spaced);
+    const hyphenated = legacyThemeId('My-Theme', taken);
+    expect(hyphenated).toBe('my-theme');
+    expect(spaced).not.toBe(hyphenated);
+
+    expect(legacyThemeId('Lucent', new Set())).toBe('lucent-custom');
+    expect(legacyThemeId('Con', new Set())).toBe('con-custom');
+  });
+});
+
+describe('on-demand theme reads', () => {
+  it('publishes small summaries and can read a file with 5,000 rules in full', async () => {
+    const rules = Array.from({ length: 5_000 }, (_, index) => ({
+      token: `rule-${index}`,
+      foreground: index % 2 ? 'ffffff' : '000000',
+    }));
+    await writeFile(
+      path.join(dir, 'big.json'),
+      JSON.stringify({
+        name: 'Big',
+        isDark: true,
+        editor: { base: 'vs-dark', inherit: true, rules, colors: {} },
+        common: {},
+      }),
+    );
+
+    await expect(loadThemeSummaries(dir)).resolves.toEqual([
+      { id: 'big', name: 'Big', isDark: true },
+    ]);
+    const theme = await readTheme(dir, 'big');
+    expect(theme?.id).toBe('big');
+    expect(theme?.editor?.rules).toHaveLength(5_000);
+    expect(theme?.editor?.rules?.[4999]).toMatchObject({ token: 'rule-4999' });
+
+    await expect(readTheme(dir, 'missing')).resolves.toBeNull();
+    await expect(readTheme(dir, '../outside')).resolves.toBeNull();
+    await expect(readTheme(dir, 'lucent')).resolves.toBeNull();
   });
 });
 

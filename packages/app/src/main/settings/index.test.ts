@@ -126,6 +126,7 @@ describe('loadSettings', () => {
     expect(initialApp).toEqual({
       settings: { ...defaultSettings, packageManager: 'yarn' },
       themes: [],
+      themesRev: 0,
       screenReaderActive: true,
       storageNotices: [],
       highContrast: true,
@@ -221,6 +222,31 @@ describe('startSettings', () => {
     fs.rmSync(path.join(dir, 'themes'), { recursive: true });
     await ctx.refreshThemes();
     expect(hub.app.themes).toEqual([]);
+  });
+
+  it('reports an unsaved write when settings.json is unavailable and clears it after a retry succeeds', async () => {
+    const { hub, ctx, store } = await start();
+    const settingsFile = path.join(dir, 'settings.json');
+
+    // A directory or mandatory lock stand-in makes the atomic replacement/backup fail.
+    fs.rmSync(settingsFile, { recursive: true, force: true });
+    fs.mkdirSync(settingsFile);
+    ctx.set('packageManager', 'yarn');
+    await vi.waitFor(() =>
+      expect(hub.app.storageNotices).toEqual([
+        expect.objectContaining({ kind: 'save-failed', file: 'settings.json' }),
+      ]),
+    );
+    // Main and the UI keep the requested value; the failure is not swallowed.
+    expect(hub.app.settings.packageManager).toBe('yarn');
+
+    // The file becomes available again. The Retry path re-sends the current setting, which
+    // coalesces into a write of the whole store.
+    fs.rmSync(settingsFile, { recursive: true, force: true });
+    ctx.set('packageManager', 'yarn');
+    await vi.waitFor(() => expect(hub.app.storageNotices).toEqual([]));
+    await store.flush();
+    expect(readJson()).toMatchObject({ packageManager: 'yarn' });
   });
 
   it('follows the OS screen reader and high contrast as they change', async () => {
